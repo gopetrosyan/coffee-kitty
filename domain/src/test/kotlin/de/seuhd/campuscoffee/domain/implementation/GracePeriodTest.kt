@@ -46,4 +46,49 @@ class GracePeriodTest {
 
         assertThat(tenMinuteGracePeriod.isOpen(LocalDateTime.parse("2026-01-15T11:54:00"))).isTrue()
     }
+
+    @Test
+    fun `closesAt returns the end of the grace period`() {
+        val recordedAt = LocalDateTime.parse("2026-01-15T10:00:00")
+
+        val result = gracePeriod.closesAt(recordedAt)
+
+        assertThat(result).isEqualTo(LocalDateTime.parse("2026-01-15T10:05:00"))
+    }
+
+    @Test
+    fun `closesAt returns the end of a configured ten-minute grace period`() {
+        val tenMinuteGracePeriod = GracePeriod(ConsumptionProperties(Duration.ofMinutes(10)), clock)
+        val recordedAt = LocalDateTime.parse("2026-01-15T10:00:00")
+
+        val result = tenMinuteGracePeriod.closesAt(recordedAt)
+
+        assertThat(result).isEqualTo(LocalDateTime.parse("2026-01-15T10:10:00"))
+    }
+
+    @Test
+    fun `closesAt returns the end of a configured 0 time grace period`() {
+        val nullGracePeriod = GracePeriod(ConsumptionProperties(Duration.ofMinutes(0)), clock)
+        val recordedAt = LocalDateTime.parse("2026-01-15T10:00:00")
+
+        val result = nullGracePeriod.closesAt(recordedAt)
+
+        assertThat(result).isEqualTo(LocalDateTime.parse("2026-01-15T10:00:00"))
+    }
+
+    @Test
+    fun `closesAt returns the end of the grace period after midnight`() {
+        val recordedAt = LocalDateTime.parse("2026-01-15T23:58:00")
+        val result = gracePeriod.closesAt(recordedAt)
+
+        assertThat(result).isEqualTo(LocalDateTime.parse("2026-01-16T00:03:00"))
+    }
+
+    @Test
+    fun `closesAt returns the end of the grace period with a second's accuracy`() {
+        val recordedAt = LocalDateTime.parse("2026-01-15T23:58:16")
+        val result = gracePeriod.closesAt(recordedAt)
+
+        assertThat(result).isEqualTo(LocalDateTime.parse("2026-01-16T00:03:16"))
+    }
 }
