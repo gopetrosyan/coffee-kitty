@@ -366,4 +366,87 @@ class CoffeeConsumptionServiceTest {
 
         assertThrows<NotFoundException> { service.getCorrections(userId, admin) }
     }
+
+    @Test
+    fun `undoableUntil returns null for a user without coffee`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(TestFixtures.consumptionWithoutCoffee(user))
+
+        val result = serviceAt(coffeeAddedAt).undoableUntil(userId)
+
+        assertThat(result).isNull()
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns the deadline for a recent coffee before the deadline`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(TestFixtures.consumptionWithRecentCoffee(user))
+
+        val result = serviceAt(coffeeAddedAt.plusMinutes(4)).undoableUntil(userId)
+
+        assertThat(result).isEqualTo(coffeeAddedAt.plusMinutes(5))
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns the deadline for a recent coffee exactly at the deadline`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(TestFixtures.consumptionWithRecentCoffee(user))
+
+        val result = serviceAt(coffeeAddedAt.plusMinutes(5)).undoableUntil(userId)
+
+        assertThat(result).isEqualTo(coffeeAddedAt.plusMinutes(5))
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns null for a recent coffee one second after the deadline`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(TestFixtures.consumptionWithRecentCoffee(user))
+
+        val result = serviceAt(coffeeAddedAt.plusMinutes(5).plusSeconds(1)).undoableUntil(userId)
+
+        assertThat(result).isNull()
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns null for an old coffee after the deadline`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(TestFixtures.consumptionWithOldCoffee(user))
+
+        val result = serviceAt(coffeeAddedAt.minusHours(1).plusMinutes(6)).undoableUntil(userId)
+
+        assertThat(result).isNull()
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns null for a positive count without a stored coffee time`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(consumption(1))
+
+        val result = serviceAt(coffeeAddedAt).undoableUntil(userId)
+
+        assertThat(result).isNull()
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns null for a zero count with a stored recent coffee time`() {
+        whenever(dataService.getByUserId(userId)).thenReturn(consumption(0, coffeeAddedAt))
+
+        val result = serviceAt(coffeeAddedAt).undoableUntil(userId)
+
+        assertThat(result).isNull()
+        verifyNothingStored()
+    }
+
+    @Test
+    fun `undoableUntil returns the deadline for the most recent coffee when older coffees have expired`() {
+        val olderCoffeeAt = coffeeAddedAt.minusHours(1)
+        val mostRecentCoffeeAt = coffeeAddedAt.plusMinutes(4)
+        whenever(dataService.getByUserId(userId))
+            .thenReturn(consumption(4, olderCoffeeAt, olderCoffeeAt, coffeeAddedAt, mostRecentCoffeeAt))
+
+        val result = serviceAt(coffeeAddedAt.plusMinutes(6)).undoableUntil(userId)
+
+        assertThat(result).isEqualTo(mostRecentCoffeeAt.plusMinutes(5))
+        verifyNothingStored()
+    }
 }
