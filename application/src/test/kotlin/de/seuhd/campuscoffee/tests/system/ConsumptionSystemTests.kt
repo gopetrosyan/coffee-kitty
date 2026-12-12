@@ -4,8 +4,13 @@ import de.seuhd.campuscoffee.domain.model.persistedId
 import de.seuhd.campuscoffee.tests.ConsumptionJson
 import de.seuhd.campuscoffee.tests.ConsumptionRequests
 import de.seuhd.campuscoffee.tests.SystemTestUtils.AUTHENTICATION_CHALLENGE
+import de.seuhd.campuscoffee.tests.parseUtc
 import org.assertj.core.api.Assertions.assertThat
+import org.assertj.core.api.Assertions.within
 import org.junit.jupiter.api.Test
+import java.time.LocalDateTime
+import java.time.ZoneOffset
+import java.time.temporal.ChronoUnit
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -224,6 +229,108 @@ class ConsumptionSystemTests : AbstractSystemTest() {
         assertThat(response.status).isEqualTo(401)
         assertThat(response.headers.getFirst("WWW-Authenticate")).isEqualTo(AUTHENTICATION_CHALLENGE)
         assertThat(consumption().count).isEqualTo(1)
+    }
+
+    @Test
+    fun `getting the undo status without coffee returns 200 OK`() {
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isFalse()
+        assertThat(response.body.undoableUntil).isNull()
+    }
+
+    @Test
+    fun `getting the undo status after adding a coffee returns its grace period end`() {
+        val requestStartedAt = LocalDateTime.now(ZoneOffset.UTC)
+        consumptionRequests.addCoffee(userFixtureId()).requireStatus(200)
+
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isTrue()
+        val undoableUntil = requireNotNull(response.body.undoableUntil)
+        assertThat(parseUtc(undoableUntil))
+            .isCloseTo(requestStartedAt.plusMinutes(5), within(1, ChronoUnit.MINUTES))
+    }
+
+    @Test
+    fun `getting the undo status after correcting a zero count to one returns no deadline`() {
+        consumptionRequests.correctCount(userFixtureId(), 1, "Manual correction").requireStatus(200)
+
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isFalse()
+        assertThat(response.body.undoableUntil).isNull()
+    }
+
+    @Test
+    fun `getting the undo status after correcting a count upwards keeps the added coffee undoable`() {
+        val requestStartedAt = LocalDateTime.now(ZoneOffset.UTC)
+        consumptionRequests.addCoffee(userFixtureId()).requireStatus(200)
+        consumptionRequests.correctCount(userFixtureId(), 2, "Manual correction").requireStatus(200)
+
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isTrue()
+        val undoableUntil = requireNotNull(response.body.undoableUntil)
+        assertThat(parseUtc(undoableUntil))
+            .isCloseTo(requestStartedAt.plusMinutes(5), within(1, ChronoUnit.MINUTES))
+    }
+
+    @Test
+    fun `getting the undo status after correcting the count to zero returns no deadline`() {
+        consumptionRequests.addCoffee(userFixtureId()).requireStatus(200)
+        consumptionRequests.correctCount(userFixtureId(), 0, "Remove the coffee").requireStatus(200)
+
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isFalse()
+        assertThat(response.body.undoableUntil).isNull()
+    }
+
+    @Test
+    fun `getting the undo status after undoing the only coffee returns no deadline`() {
+        consumptionRequests.addCoffee(userFixtureId()).requireStatus(200)
+        consumptionRequests.undo(userFixtureId()).requireStatus(200)
+
+        val response = consumptionRequests.retrieveUndoStatus(userFixtureId())
+
+        assertThat(response.status).isEqualTo(200)
+        assertThat(response.body.undoable).isFalse()
+        assertThat(response.body.undoableUntil).isNull()
+    }
+
+    @Test
+    fun `getting the undo status after adding two coffees returns the latest deadline`() {
+        val userId = userFixtureId()
+        val requestStartedAt = LocalDateTime.now(ZoneOffset.UTC)
+        consumptionRequests.addCoffee(userId).requireStatus(200)
+        val firstStatus = consumptionRequests.retrieveUndoStatus(userId)
+
+        assertThat(firstStatus.status).isEqualTo(200)
+        assertThat(firstStatus.body.undoable).isTrue()
+        val firstDeadline = parseUtc(requireNotNull(firstStatus.body.undoableUntil))
+
+        consumptionRequests.addCoffee(userId).requireStatus(200)
+        val secondStatus = consumptionRequests.retrieveUndoStatus(userId)
+
+        assertThat(secondStatus.status).isEqualTo(200)
+        assertThat(secondStatus.body.undoable).isTrue()
+        val secondDeadline = parseUtc(requireNotNull(secondStatus.body.undoableUntil))
+        assertThat(secondDeadline).isAfter(firstDeadline)
+        assertThat(secondDeadline)
+            .isCloseTo(requestStartedAt.plusMinutes(5), within(1, ChronoUnit.MINUTES))
+    }
+
+    @Test
+    fun `getting the undo status of an unknown user returns 404 Not Found`() {
+        val response = consumptionRequests.retrieveUndoStatus(UUID.randomUUID())
+
+        assertThat(response.status).isEqualTo(404)
     }
 
     private companion object {
